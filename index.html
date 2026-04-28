@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>מערכת חילוץ נתונים פיננסיים</title>
+    <script src="https://tailwindcss.com"></script>
+    <link href="https://googleapis.com" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Assistant', sans-serif;
+            background: linear-gradient(-45deg, #ee7752, #e73c7e, #23a6d5, #23d5ab);
+            background-size: 400% 400%;
+            animation: gradient 15s ease infinite;
+            min-height: 100vh;
+        }
+
+        @keyframes gradient {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        .glass {
+            background: rgba(255, 255, 255, 0.85);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+        }
+
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #3498db;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+
+<!-- 
+CHECKLIST:
+1. NO CORS MODE: 'no-cors' is completely omitted to allow JSON response parsing.
+2. EXACT PAYLOAD KEYS: tickers, startDate, endDate, frequency, action are strictly enforced.
+3. CONTENT-TYPE: 'text/plain;charset=utf-8' is used to bypass CORS preflight restrictions in Apps Script.
+-->
+
+<div class="max-w-4xl mx-auto">
+    <!-- Main Container -->
+    <div class="glass rounded-3xl shadow-2xl p-8 md:p-12 overflow-hidden relative">
+        
+        <!-- Header -->
+        <div class="mb-10 text-center">
+            <h1 class="text-4xl font-bold text-gray-800 mb-4">חילוץ נתונים פיננסיים</h1>
+            <p class="text-lg text-gray-600 leading-relaxed max-w-2xl mx-auto">
+                ברוכים הבאים למערכת חילוץ הנתונים. כאן תוכלו לשלוף שערי סגירה למספר מניות במקביל, להשוות ביניהן בסדרות-זמן, ולייצא בקליק.
+            </p>
+        </div>
+
+        <!-- Form -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+            <div class="md:col-span-2">
+                <label class="block text-sm font-semibold text-gray-700 mb-2">סימולי מניות</label>
+                <input id="tickers" type="text" placeholder="AAPL, TSLA, GOOGL" 
+                    class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-blue-400 outline-none transition-all">
+                <span class="text-xs text-gray-500 mt-1 block font-light text-right">הזן סימולי מניות, מופרדים בפסיק</span>
+            </div>
+
+            <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-2">תאריך התחלה</label>
+                <input id="startDate" type="date" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-blue-400 outline-none">
+            </div>
+
+            <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-2">תאריך סיום</label>
+                <input id="endDate" type="date" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-blue-400 outline-none">
+            </div>
+
+            <div class="md:col-span-2">
+                <label class="block text-sm font-semibold text-gray-700 mb-2">תדירות נתונים</label>
+                <select id="frequency" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-blue-400 outline-none appearance-none">
+                    <option value="daily">יומי (Daily)</option>
+                    <option value="weekly">שבועי (Weekly)</option>
+                    <option value="monthly">חודשי (Monthly)</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Main Action Button -->
+        <button id="submitBtn" class="w-full bg-gradient-to-l from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold py-4 rounded-2xl shadow-lg hover:shadow-blue-500/30 transform hover:-translate-y-1 transition-all flex items-center justify-center gap-3">
+            <span>טען נתונים</span>
+            <div id="btnLoader" class="loader hidden"></div>
+        </button>
+
+        <!-- Error Message Area -->
+        <div id="errorMessage" class="hidden mt-4 p-4 bg-red-100 border-r-4 border-red-500 text-red-700 rounded-lg text-sm"></div>
+
+        <!-- Preview Table -->
+        <div id="previewContainer" class="mt-12 hidden">
+            <h3 class="text-xl font-bold text-gray-800 mb-4 border-b pb-2">תצוגה מקדימה (6 שורות ראשונות)</h3>
+            <div id="previewTable" class="overflow-x-auto rounded-xl border border-gray-100"></div>
+            
+            <!-- Export Options -->
+            <div id="exportSection" class="mt-8 flex flex-col md:flex-row gap-4">
+                <button onclick="downloadCSV()" class="flex-1 bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-3 rounded-xl transition-all shadow-md">
+                    הורד כ-CSV
+                </button>
+                <button onclick="exportToSheets()" class="flex-1 bg-white border-2 border-green-600 text-green-700 hover:bg-green-50 font-bold py-3 rounded-xl transition-all shadow-sm flex items-center justify-center gap-2">
+                    <span id="sheetBtnText">ייצא ל-Google Sheets</span>
+                    <div id="sheetLoader" class="loader hidden"></div>
+                </button>
+            </div>
+        </div>
+
+        <!-- Success Modal -->
+        <div id="successCard" class="hidden mt-6 p-6 bg-green-50 border border-green-200 rounded-2xl text-center">
+            <p class="text-green-800 font-bold mb-3">הגיליון נוצר בהצלחה!</p>
+            <a id="sheetUrl" href="#" target="_blank" class="text-blue-600 underline font-medium">לחץ כאן לפתיחת הגיליון</a>
+        </div>
+
+    </div>
+</div>
+
+<script>
+    let globalCSVData = "";
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzk9pkmDM0AJ_gfefkHFgqNia2rBeRY7i73cZMMe36VtRVjg0EqBc5ytQ8JAxPHXq7A_A/exec";
+
+    document.getElementById('submitBtn').addEventListener('click', async () => {
+        const tickers = document.getElementById('tickers').value;
+        const startDate = document.getElementById('startDate').value;
+        const endDate = document.getElementById('endDate').value;
+        const frequency = document.getElementById('frequency').value;
+        const errorDiv = document.getElementById('errorMessage');
+
+        // Validations
+        errorDiv.classList.add('hidden');
+        if (!tickers) return showError("נא להזין סימולי מניות.");
+        if (!startDate || !endDate) return showError("נא לבחור תאריכי התחלה וסיום.");
+        if (new Date(startDate) > new Date(endDate)) return showError("אופס! נראה שתאריך ההתחלה מאוחר מתאריך הסיום...");
+
+        const payload = {
+            tickers,
+            startDate,
+            endDate,
+            frequency,
+            action: 'csv'
+        };
+
+        toggleLoader(true);
+
+        try {
+            const response = await fetch(SCRIPT_URL, {
+                method: 'POST',
+                header: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(payload)
+            });
+
+            const result = await response.json();
+            
+            if (result.status === 'success') {
+                globalCSVData = result.csvData;
+                renderPreview(result.csvData);
+                document.getElementById('previewContainer').classList.remove('hidden');
+            } else {
+                showError("שגיאת שרת: " + result.message);
+            }
+        } catch (err) {
+            showError("נכשלנו בתקשורת עם השרת. וודא שהפריסה (Deploy) מוגדרת כהלכה.");
+        } finally {
+            toggleLoader(false);
+        }
+    });
+
+    async function exportToSheets() {
+        const payload = {
+            tickers: document.getElementById('tickers').value,
+            startDate: document.getElementById('startDate').value,
+            endDate: document.getElementById('endDate').value,
+            frequency: document.getElementById('frequency').value,
+            action: 'sheet'
+        };
+
+        document.getElementById('sheetLoader').classList.remove('hidden');
+        document.getElementById('sheetBtnText').innerText = "מייצא...";
+
+        try {
+            const response = await fetch(SCRIPT_URL, {
+                method: 'POST',
+                header: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+            if (result.status === 'success') {
+                const card = document.getElementById('successCard');
+                const link = document.getElementById('sheetUrl');
+                link.href = result.sheetUrl;
+                card.classList.remove('hidden');
+            }
+        } catch (err) {
+            alert("ייצוא נכשל");
+        } finally {
+            document.getElementById('sheetLoader').classList.add('hidden');
+            document.getElementById('sheetBtnText').innerText = "ייצא ל-Google Sheets";
+        }
+    }
+
+    function downloadCSV() {
+        const blob = new Blob([globalCSVData], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(blob);
+        link.setAttribute("href", url);
+        link.setAttribute("download", `stock_data_${new Date().getTime()}.csv`);
+        link.style.visibility = 'hidden';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    function renderPreview(csvText) {
+        const rows = csvText.split('\n').slice(0, 7);
+        let html = '<table class="w-full text-right bg-white/50">';
+        rows.forEach((row, i) => {
+            const cols = row.split(',');
+            const tag = i === 0 ? 'th' : 'td';
+            const bg = i === 0 ? 'bg-gray-100' : 'border-b border-gray-50';
+            html += `<tr class="${bg}">`;
+            cols.forEach(col => {
+                html += `<${tag} class="p-3 text-sm">${col}</${tag}>`;
+            });
+            html += '</tr>';
+        });
+        html += '</table>';
+        document.getElementById('previewTable').innerHTML = html;
+    }
+
+    function toggleLoader(show) {
+        document.getElementById('btnLoader').classList.toggle('hidden', !show);
+        document.getElementById('submitBtn').disabled = show;
+        if(show) document.getElementById('submitBtn').classList.add('opacity-80');
+        else document.getElementById('submitBtn').classList.remove('opacity-80');
+    }
+
+    function showError(msg) {
+        const div = document.getElementById('errorMessage');
+        div.innerText = msg;
+        div.classList.remove('hidden');
+    }
+</script>
+
+</body>
+</html>
